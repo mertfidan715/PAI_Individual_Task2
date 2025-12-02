@@ -1,22 +1,114 @@
 import streamlit as st
-import io
+from collections import defaultdict, deque
 import csv
-from collections import defaultdict
+import io
 
-from main import ItemGraph, load_transactions
+class ItemGraph:
+    def __init__(self):
+        # adjacency list: item -> {neighbour: weight}
+        self.graph = defaultdict(dict)
+
+    def add_transaction(self, items):
+        """Add a list of items purchased together."""
+        items = list(set(items))  # remove duplicates
+        for i in range(len(items)):
+            for j in range(i + 1, len(items)):
+                a, b = items[i], items[j]
+
+                # Undirected weighted edge
+                self.graph[a][b] = self.graph[a].get(b, 0) + 1
+                self.graph[b][a] = self.graph[b].get(a, 0) + 1
+
+    def get_neighbours(self, item):
+        return self.graph.get(item, {})
+
+    # ---------------- BFS ----------------
+    def bfs(self, start):
+        visited = set()
+        queue = deque([start])
+        order = []
+
+        while queue:
+            node = queue.popleft()
+            if node not in visited:
+                visited.add(node)
+                order.append(node)
+
+                for neighbour in self.graph[node]:
+                    if neighbour not in visited:
+                        queue.append(neighbour)
+        return order
+
+    # ---------------- DFS ----------------
+    def dfs(self, start):
+        visited = set()
+        order = []
+
+        def explore(node):
+            if node not in visited:
+                visited.add(node)
+                order.append(node)
+                for neighbour in self.graph[node]:
+                    explore(neighbour)
+
+        explore(start)
+        return order
+
+    # ---------------- Queries ----------------
+    def top_associations(self, item, k=3):
+        neighbours = self.get_neighbours(item)
+        return sorted(neighbours.items(), key=lambda x: x[1], reverse=True)[:k]
+
+    def top_item_pairs(self, k=3):
+        pairs = []
+        for item in self.graph:
+            for neighbour, weight in self.graph[item].items():
+                if item < neighbour:  # avoid duplicates
+                    pairs.append(((item, neighbour), weight))
+        return sorted(pairs, key=lambda x: x[1], reverse=True)[:k]
+
+    def co_purchased(self, a, b):
+        return self.graph[a].get(b, 0)
+
+    # ---------------- Visualisation ----------------
+    def visualise(self):
+        print("\n=== ITEM GRAPH ===")
+        for item, neighbours in self.graph.items():
+            print(f"{item}: {neighbours}")
+        print("==================\n")
 
 
-def load_transactions_from_filelike(uploaded_file):
-    text = uploaded_file.getvalue().decode('utf-8')
-    reader = csv.DictReader(io.StringIO(text))
-    grouped = defaultdict(list)
+def load_transactions(csv_path_or_filelike):
+    """
+    Groups items by (Member_number + Date) to form transactions.
+    Accepts a path or a file-like object (StringIO) for flexibility.
+    """
+    grouped_transactions = defaultdict(list)
+
+    # Support both file path (str) and file-like (StringIO)
+    if hasattr(csv_path_or_filelike, 'read'):
+        file_obj = csv_path_or_filelike
+        reader = csv.DictReader(file_obj)
+    else:
+        f = open(csv_path_or_filelike, newline='', encoding='utf-8')
+        reader = csv.DictReader(f)
+
     for row in reader:
-        member = row.get("Member_number") or row.get("Member Number") or row.get("MemberNumber")
-        date = row.get("Date")
-        item = row.get("itemDescription") or row.get("item")
-        key = (member, date)
-        grouped[key].append(item)
-    return list(grouped.values())
+        member = row["Member_number"]
+        date = row["Date"]
+        item = row["itemDescription"]
+
+        key = (member, date)   # transaction key
+        grouped_transactions[key].append(item)
+
+    try:
+        f.close()
+    except Exception:
+        pass
+
+    return list(grouped_transactions.values())
+
+# --- end copy ---
 
 
 st.set_page_config(page_title="Supermarket Explorer", layout="wide")
@@ -28,9 +120,21 @@ uploaded = st.file_uploader("Or upload CSV (same format)", type=["csv"])
 
 if st.button("Load dataset"):
     if uploaded is not None:
-        transactions = load_transactions_from_filelike(uploaded)
+        text = uploaded.getvalue().decode('utf-8')
+        transactions = []
+        reader = csv.DictReader(io.StringIO(text))
+        grouped = defaultdict(list)
+        for row in reader:
+            member = row["Member_number"]
+            date = row["Date"]
+            item = row["itemDescription"]
+            key = (member, date)
+            grouped[key].append(item)
+        transactions = list(grouped.values())
     elif use_default:
-        transactions = load_transactions("Supermarket_dataset_PAI.csv")
+        # use the included CSV file path
+        with open("Supermarket_dataset_PAI.csv", newline='', encoding='utf-8') as f:
+            transactions = load_transactions(f)
     else:
         st.warning("Select a dataset option or upload a CSV.")
         st.stop()
